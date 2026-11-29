@@ -462,9 +462,22 @@ def main():
                     outers2 = [p for k, p in traced_ad if k == 'outer']
                     if outers2:
                         mx2 = max(abs(signed_area(p)) for p in outers2)
-                        acc2 = [p for p in outers2 if abs(signed_area(p)) < 0.3 * mx2]
-                        if acc2:
-                            accents_lib.setdefault(d[1], []).append(acc2)
+                        cand = [p for p in outers2 if abs(signed_area(p)) >= 0.15 * mx2]
+                        if cand:
+                            top = min(cand, key=lambda p: p[:, 0].min())
+                            rk = (g['page'], g['row'])
+                            base = baselines2[rk]
+                            cb2 = max(p[:, 0].max() for k, p in traced_ad if k == 'outer')
+                            if c.isalnum() and c not in 'gjpqy':
+                                snap = (cb2 - base) * scale
+                            elif c in 'gjpqy':
+                                snap = (cb2 - base - desc_off[rk]) * scale
+                            else:
+                                snap = 0.0
+                            q = np.empty_like(top)
+                            q[:, 0] = top[:, 1] * scale
+                            q[:, 1] = (base - top[:, 0]) * scale + snap
+                            accents_lib.setdefault(d[1], []).append([q])
     print('accent library:', {repr(k): [len(g) for g in v] for k, v in accents_lib.items()})
 
     def add_accents(combined, base_cx, target_bottom, accent):
