@@ -612,12 +612,19 @@ def main():
 
     metrics = {'.notdef': (500, 0), 'space': (int(round(space_px * scale)), 0)}
     for c in names:
-        metrics[f'g{ord(c):04X}'] = (int(round(advances_u[c])), 0)
+        gname = f'g{ord(c):04X}'
+        gg = fb.font['glyf'][gname]
+        lsb = gg.xMin if gg.numberOfContours > 0 else 0
+        metrics[gname] = (int(round(advances_u[c])), int(lsb))
     fb.setupHorizontalMetrics(metrics)
     fb.setupHorizontalHeader(ascent=ASC, descent=DESC)
+    FONT_VERSION = '2.4'
     fb.setupNameTable({'familyName': 'Vibe Handwriting', 'styleName': 'Regular',
-                       'uniqueFontIdentifier': 'Vibe Handwriting Regular',
-                       'fullName': 'Vibe Handwriting Regular', 'psName': 'VibeHandwriting-Regular'})
+                       'uniqueFontIdentifier': f'Vibe Handwriting v{FONT_VERSION} {OUT}',
+                       'fullName': f'Vibe Handwriting v{FONT_VERSION}',
+                       'psName': f'VibeHandwriting-v{FONT_VERSION}'})
+    fb.font['name'].setName(f'Version {FONT_VERSION}', 5, 3, 1, 0x409)
+    fb.font['head'].fontRevision = float(FONT_VERSION)
     fb.setupOS2(sTypoAscender=ASC, sTypoDescender=DESC, sTypoLineGap=200, usWeightClass=400,
                 usWidthClass=5, sxHeight=xh_u, sCapHeight=CAP_TARGET)
     fb.font['OS/2'].usWinAscent = ASC
