@@ -312,9 +312,10 @@ def main():
             space_px = max(space_px, float(np.median(words)) * 0.85)
     print(f'space_px={space_px:.1f} -> {space_px*scale:.0f} units')
 
-    # trace + build (two passes: contour-bottom baselines, then placement)
+    # trace + build (two passes: contour extents -> scale -> centered placement)
     glyphs = {}
     widths = {}
+    advances_u = {}
     traced_font = {}
     pre = []
     for g in glyph_cells:
@@ -325,25 +326,32 @@ def main():
             continue
         traced, (ox, oy) = res
         cb = max(cc[:, 0].max() + oy for kind, cc in traced if kind == 'outer')
-        pre.append((g, traced, ox, oy, cb))
+        ct = min(cc[:, 0].min() + oy for kind, cc in traced if kind == 'outer')
+        pre.append((g, traced, ox, oy, cb, ct))
+
+    # true cap height from traced uppercase contour tops/bottoms
+    caps = [cb - ct for g, traced, ox, oy, cb, ct in pre if g['char'] in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']
+    cap_px = float(np.median(caps)) if caps else 500.0
+    scale = CAP_TARGET / cap_px
+    pitch_u = advance_px * scale
+    print(f'cap_px={cap_px:.1f} scale={scale:.4f} pitch={pitch_u:.0f} units')
 
     rows2 = {}
-    for g, traced, ox, oy, cb in pre:
+    for g, traced, ox, oy, cb, ct in pre:
         rows2.setdefault((g['page'], g['row']), []).append((g, cb))
     baselines2 = {}
     desc_off = {}
     for rk, lst in rows2.items():
         nondesc = [cb for g, cb in lst if g['char'] not in 'gjpqy']
-        base_cb = np.median(nondesc) if nondesc else np.median([cb for _, cb in lst])
+        base_cb = float(np.median(nondesc)) if nondesc else float(np.median([cb for _, cb in lst]))
         baselines2[rk] = base_cb
         d = [cb - base_cb for g, cb in lst if g['char'] in 'gjpqy']
-        desc_off[rk] = np.median(d) if d else 0.0
+        desc_off[rk] = float(np.median(d)) if d else 0.0
 
-    for g, traced, ox, oy, cb in pre:
+    for g, traced, ox, oy, cb, ct in pre:
         rk = (g['page'], g['row'])
         base = baselines2[rk]
         c = g['char']
-        pen = TTGlyphPen(None)
         if c.isalnum() and c not in 'gjpqy':
             snap = (cb - base) * scale
         elif c in 'gjpqy':
@@ -359,10 +367,20 @@ def main():
                 p = p[::-1]
             if kind == 'hole' and signed_area(p) < 0:
                 p = p[::-1]
+            if len(p) >= 3:
+                drawn.append((kind, p))
+        if not drawn:
+            continue
+        xs_all = [p[:, 0].max() for _, p in drawn] + [p[:, 0].min() for _, p in drawn]
+        w = max(xs_all) - min(xs_all)
+        adv = max(min(w + 0.45 * CAP_TARGET, 1.15 * CAP_TARGET), 0.42 * CAP_TARGET)
+        # center the glyph horizontally within its advance width
+        shift = adv / 2 - (max(xs_all) + min(xs_all)) / 2
+        for kind, p in drawn:
+            p[:, 0] += shift
+        pen = TTGlyphPen(None)
+        for kind, p in drawn:
             n = len(p)
-            if n < 3:
-                continue
-            drawn.append((kind, p))
             mids = [(p[i] + p[(i + 1) % n]) / 2 for i in range(n)]
             pen.moveTo(tuple(mids[-1]))
             for i in range(n):
@@ -370,8 +388,8 @@ def main():
             pen.closePath()
         glyphs[c] = pen.glyph()
         traced_font[c] = drawn
-        xs_all = [p[:, 0].max() for _, p in drawn] + [p[:, 0].min() for _, p in drawn]
-        widths[c] = (max(xs_all) - min(xs_all)) if xs_all else 0
+        widths[c] = w
+        advances_u[c] = adv
     print('traced glyphs:', len(glyphs))
 
     missing = [c for c in TEMPLATE_CHARS if c != ' ' and c not in glyphs]
@@ -441,7 +459,7 @@ def main():
     names = sorted(glyphs.keys(), key=lambda c: ord(c))
     glyph_order = ['.notdef', 'space'] + [f'g{ord(c):04X}' for c in names]
     fb.setupGlyphOrder(glyph_order)
-    fb.setupCharacterMap({ord(c): f'g{ord(c):04X}' for c in names})
+    fb.setupCharacterMap({**{ord(c): f'g{ord(c):04X}' for c in names}, 32: 'space'})
     pen = TTGlyphPen(None)
     pen.moveTo((50, 0)); pen.lineTo((50, CAP_TARGET)); pen.lineTo((CAP_TARGET - 200, CAP_TARGET)); pen.lineTo((CAP_TARGET - 200, 0)); pen.closePath()
     glyf = {f'g{ord(c):04X}': g for c, g in glyphs.items()}
@@ -451,11 +469,7 @@ def main():
     metrics = {'.notdef': (500, 0), 'space': (int(round(space_px * scale)), 0)}
     from fontTools.pens.boundsPen import BoundsPen as _BP
     for c in names:
-        name = f'g{ord(c):04X}'
-        w = widths.get(c, 0)
-        pitch_u = advance_px * scale
-        adv = min(pitch_u, max(w + 0.32 * pitch_u, 0.42 * pitch_u))
-        metrics[name] = (int(round(adv)), 0)
+        metrics[f'g{ord(c):04X}'] = (int(round(advances_u.get(c, advance_px * scale))), 0)
     fb.setupHorizontalMetrics(metrics)
     asc = int(1.18 * CAP_TARGET)
     desc = -int(0.30 * CAP_TARGET)
